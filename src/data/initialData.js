@@ -11,6 +11,15 @@ export const MONTH_KEYS = [
   "mar","abr","may","jun","jul","ago","sep","oct","nov","dic"
 ]
 
+export const DEFAULT_MESES = MONTHS.map((label, i) => ({
+  id: i + 1,
+  key: MONTH_KEYS[i],
+  label,
+  short_label: label.slice(0, 3),
+  hidden: false,
+  sort_order: i,
+}))
+
 export const OBJETIVO_MENSUAL = 2000000
 
 // Empty month data template (all months active with zeros)

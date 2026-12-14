@@ -1,12 +1,13 @@
-import { MONTHS, MONTH_KEYS, OBJETIVO_MENSUAL } from "../data/initialData"
+import { OBJETIVO_MENSUAL } from "../data/initialData"
 import { totalMonto, totalCobro, calcSaldo, fmt, fmtSigned } from "../data/helpers"
 
-function BarChart({ clientes, proyectos }) {
+function BarChart({ clientes, proyectos, months }) {
   const maxVal = 2500000
   return (
     <div>
       <div className="bar-chart">
-        {MONTH_KEYS.map((mk, i) => {
+        {months.map((m) => {
+          const mk      = m.key
           const total   = totalMonto(clientes, mk) + totalMonto(proyectos, mk)
           const cobrado = totalCobro(clientes, mk)  + totalCobro(proyectos, mk)
           const h  = Math.round((total   / maxVal) * 110)
@@ -25,7 +26,7 @@ function BarChart({ clientes, proyectos }) {
                   <div className="bar-fill__cobrado" style={{ height: hC }} />
                 </div>
               </div>
-              <div className="bar-label">{MONTHS[i].slice(0, 3)}</div>
+              <div className="bar-label">{m.short_label}</div>
             </div>
           )
         })}
@@ -42,36 +43,40 @@ function BarChart({ clientes, proyectos }) {
   )
 }
 
-export default function Indicators({ clientes, proyectos, selectedMonth }) {
-  const mk = MONTH_KEYS[selectedMonth]
-  const allClients = [...clientes, ...proyectos]
-  const totalG     = totalMonto(clientes, mk) + totalMonto(proyectos, mk)
-  const saldoReal  = totalG - OBJETIVO_MENSUAL
+export default function Indicators({ clientes, proyectos, months = [], selectedMonth }) {
+  const activeMonth = months[selectedMonth] || months[0]
+  const mk          = activeMonth?.key || ""
+  const monthLabel  = activeMonth?.label || ""
+  const allClients  = [...clientes, ...proyectos]
+  const totalG      = mk ? totalMonto(clientes, mk) + totalMonto(proyectos, mk) : 0
+  const saldoReal   = totalG - OBJETIVO_MENSUAL
 
-  const withMonto  = allClients.filter(c => (c.data[mk]?.monto || 0) > 0)
+  const withMonto  = mk ? allClients.filter(c => (c.data[mk]?.monto || 0) > 0) : []
   const cobrados   = withMonto.filter(c => calcSaldo(c, mk) === 0).length
   const pendientes = withMonto.filter(c => calcSaldo(c, mk) > 0 && !(c.data[mk]?.cobro || 0)).length
   const parciales  = withMonto.filter(c => calcSaldo(c, mk) > 0 && (c.data[mk]?.cobro || 0) > 0).length
 
-  const anual    = MONTH_KEYS.reduce((s, m) => s + totalMonto(clientes, m) + totalMonto(proyectos, m), 0)
-  const anualObj = OBJETIVO_MENSUAL * 10
+  const anual    = months.reduce((s, m) => s + totalMonto(clientes, m.key) + totalMonto(proyectos, m.key), 0)
+  const anualObj = OBJETIVO_MENSUAL * (months.length || 1)
   const pctAnual = Math.min(100, Math.round((anual / anualObj) * 100))
 
-  const topClients = [...allClients]
-    .filter(c => (c.data[mk]?.monto || 0) > 0)
-    .sort((a, b) => (b.data[mk]?.monto || 0) - (a.data[mk]?.monto || 0))
-    .slice(0, 8)
+  const topClients = mk
+    ? [...allClients]
+        .filter(c => (c.data[mk]?.monto || 0) > 0)
+        .sort((a, b) => (b.data[mk]?.monto || 0) - (a.data[mk]?.monto || 0))
+        .slice(0, 8)
+    : []
 
   return (
     <div className="indicators-grid">
 
       <div className="card">
         <div className="label-caps" style={{ marginBottom: 16 }}>Facturación por Mes</div>
-        <BarChart clientes={clientes} proyectos={proyectos} />
+        <BarChart clientes={clientes} proyectos={proyectos} months={months} />
       </div>
 
       <div className="card">
-        <div className="label-caps" style={{ marginBottom: 16 }}>Top Clientes — {MONTHS[selectedMonth]}</div>
+        <div className="label-caps" style={{ marginBottom: 16 }}>Top Clientes — {monthLabel}</div>
         {topClients.length === 0
           ? <div className="empty-state">Sin datos este mes</div>
           : topClients.map(c => {
@@ -95,7 +100,7 @@ export default function Indicators({ clientes, proyectos, selectedMonth }) {
       </div>
 
       <div className="card">
-        <div className="label-caps" style={{ marginBottom: 16 }}>Estado Cobros — {MONTHS[selectedMonth]}</div>
+        <div className="label-caps" style={{ marginBottom: 16 }}>Estado Cobros — {monthLabel}</div>
         {[
           { label: "Cobrados",   count: cobrados,   color: "var(--neon-green)",  glow: "var(--neon-green-glow)"  },
           { label: "Pendientes", count: pendientes, color: "var(--neon-red)",    glow: "var(--neon-red-glow)"    },
@@ -128,7 +133,7 @@ export default function Indicators({ clientes, proyectos, selectedMonth }) {
         </div>
         <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
           <div style={{ fontFamily: "var(--font-display)", fontSize: 10, color: "var(--text-muted)", letterSpacing: 2, textTransform: "uppercase", marginBottom: 6 }}>
-            Saldo vs Objetivo · {MONTHS[selectedMonth]}
+            Saldo vs Objetivo · {monthLabel}
           </div>
           <div style={{
             fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 900,

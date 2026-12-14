@@ -2,20 +2,19 @@ import { useState } from "react"
 import Swal from "sweetalert2"
 import EditableCell from "./EditableCell"
 import { calcSaldo, fmt, fmtSigned, totalMonto, totalCobro, totalSaldo } from "../data/helpers"
-import { MONTH_KEYS, MONTHS } from "../data/initialData"
 
 // forwardKeys: claves de meses desde el mes activo en adelante (sin pasados)
 // ClientTable ahora recibe callbacks directos a Supabase
 // onAdd(name, scope, forwardKeys), onUpdate(id, newData), onDelete(id, scope, forwardKeys)
 export default function ClientTable({
-  title, clients, monthKey, selectedMonthIndex,
+  title, clients, months = [], monthKey, selectedMonthIndex,
   onAdd, onUpdate, onDelete
 }) {
   const mk = monthKey
   const [newName, setNewName] = useState("")
 
   // Meses desde el activo en adelante (sin meses pasados)
-  const forwardKeys = MONTH_KEYS.slice(selectedMonthIndex)
+  const forwardKeys = months.slice(selectedMonthIndex).map(m => m.key)
 
   // Solo mostrar clientes/proyectos que existen en este mes
   const activeClients = clients.filter(c => c.data[mk] !== null && c.data[mk] !== undefined)
@@ -32,8 +31,8 @@ export default function ClientTable({
     const name = newName.trim().toUpperCase()
     if (!name) return
 
-    const currentMonthLabel = MONTHS[selectedMonthIndex]
-    const isLastMonth = selectedMonthIndex === MONTH_KEYS.length - 1
+    const currentMonthLabel = months[selectedMonthIndex]?.label || ""
+    const isLastMonth = selectedMonthIndex >= months.length - 1
 
     // Si es el último mes no tiene sentido preguntar "en adelante"
     if (isLastMonth) {
@@ -80,8 +79,8 @@ export default function ClientTable({
   }
 
   const handleDelete = async (id, clientName) => {
-    const currentMonthLabel = MONTHS[selectedMonthIndex]
-    const isLastMonth = selectedMonthIndex === MONTH_KEYS.length - 1
+    const currentMonthLabel = months[selectedMonthIndex]?.label || ""
+    const isLastMonth = selectedMonthIndex >= months.length - 1
 
     if (isLastMonth) {
       const confirm = await Swal.fire({

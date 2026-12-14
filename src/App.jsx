@@ -1,19 +1,20 @@
 import "./styles/components.css"
-import { ToastContainer } from "react-toastify"
+import { ToastContainer, toast } from "react-toastify"
 import "react-toastify/dist/ReactToastify.css"
 
-import KPICard        from "./components/KPICard"
-import ClientTable    from "./components/ClientTable"
-import Indicators     from "./components/Indicators"
-import CalendarWidget from "./components/CalendarWidget"
-import TodoList       from "./components/TodoList"
-import LoginScreen    from "./components/LoginScreen"
+import KPICard           from "./components/KPICard"
+import ClientTable       from "./components/ClientTable"
+import Indicators        from "./components/Indicators"
+import CalendarWidget    from "./components/CalendarWidget"
+import TodoList          from "./components/TodoList"
+import LoginScreen       from "./components/LoginScreen"
+import MonthManagerModal from "./components/MonthManagerModal"
 
-import { MONTHS, MONTH_KEYS, OBJETIVO_MENSUAL } from "./data/initialData"
+import { OBJETIVO_MENSUAL } from "./data/initialData"
 import { totalMonto, totalCobro, totalSaldo, fmt, fmtSigned } from "./data/helpers"
 import { useSupabaseSync } from "./lib/useSupabaseSync"
 import { useAuth } from "./lib/useAuth"
-import { useState } from "react"
+import { useState, useMemo } from "react"
 
 const TABS = [
   { id:"planilla",    label:"📊 Planilla"   },
@@ -24,36 +25,63 @@ const TABS = [
 
 // ── Dashboard (solo usuarios autenticados) ──────────────────
 function Dashboard({ user, onLogout }) {
-  // Persistencia del mes en localStorage por usuario
-  const storageKey = `dashboard_month_${user.id}`
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const saved = localStorage.getItem(storageKey)
-    return saved !== null ? parseInt(saved, 10) : 0
+  // Persistencia del mes activo por clave en localStorage por usuario
+  const storageKey = `dashboard_month_key_${user.id}`
+  const [selectedMonthKey, setSelectedMonthKey] = useState(() => {
+    return localStorage.getItem(storageKey) || ""
   })
   const [activeTab, setActiveTab] = useState("planilla")
+  const [monthModal, setMonthModal] = useState({ open: false, mode: "create" })
 
-  const handleMonthChange = (i) => {
-    setSelectedMonth(i)
-    localStorage.setItem(storageKey, i)
+  const handleMonthSelect = (key) => {
+    setSelectedMonthKey(key)
+    localStorage.setItem(storageKey, key)
   }
 
   const {
-    clientes, proyectos, events, todos, loading, error,
+    clientes, proyectos, events, todos, meses, mesesTableReady, loading, error,
     addCliente, updateCliente, deleteCliente,
     addProyecto, updateProyecto, deleteProyecto,
     addEvento, deleteEvento, updateEvento,
     addTodo, toggleTodo, deleteTodo, updateTodo,
+    addMonth, updateMonth, toggleMonthHidden, deleteMonth,
   } = useSupabaseSync()
 
-  const mk = MONTH_KEYS[selectedMonth]
-  const totalClientes  = totalMonto(clientes,  mk)
-  const totalProy      = totalMonto(proyectos, mk)
+  const visibleMonths = useMemo(() => meses.filter(m => !m.hidden), [meses])
+  const hiddenCount   = meses.length - visibleMonths.length
+
+  const selectedMonth = useMemo(() => {
+    const idx = visibleMonths.findIndex(m => m.key === selectedMonthKey)
+    return idx >= 0 ? idx : 0
+  }, [visibleMonths, selectedMonthKey])
+
+  const activeMonth = visibleMonths[selectedMonth] || null
+  const mk          = activeMonth?.key || ""
+
+  const totalClientes  = mk ? totalMonto(clientes,  mk) : 0
+  const totalProy      = mk ? totalMonto(proyectos, mk) : 0
   const totalGeneral   = totalClientes + totalProy
-  const totalCobrado   = totalCobro(clientes, mk) + totalCobro(proyectos, mk)
-  const totalPendiente = totalSaldo(clientes, mk) + totalSaldo(proyectos, mk)
+  const totalCobrado   = mk ? totalCobro(clientes, mk) + totalCobro(proyectos, mk) : 0
+  const totalPendiente = mk ? totalSaldo(clientes, mk) + totalSaldo(proyectos, mk) : 0
   const saldoObjetivo  = totalGeneral - OBJETIVO_MENSUAL
   const pctObjetivo    = Math.min(100, Math.round((totalGeneral / OBJETIVO_MENSUAL) * 100))
   const pctCobrado     = totalGeneral > 0 ? Math.round((totalCobrado / totalGeneral) * 100) : 0
+
+  const handleQuickHide = async (e, m) => {
+    e.stopPropagation()
+    if (!mesesTableReady) {
+      toast.error("Primero ejecutá supabase_meses_migration.sql en Supabase")
+      return
+    }
+    const res = await toggleMonthHidden(m.id, m.hidden)
+    if (res?.ok) {
+      toast.info(`Mes "${m.label}" ocultado`)
+      if (mk === m.key) {
+        const nextVisible = visibleMonths.find(vm => vm.key !== m.key)
+        if (nextVisible) handleMonthSelect(nextVisible.key)
+      }
+    }
+  }
 
   if (loading) return (
     <div style={{ minHeight:"100vh", display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:16 }}>
@@ -121,88 +149,155 @@ function Dashboard({ user, onLogout }) {
 
       {/* ── MONTH BAR ── */}
       <div className="month-bar">
-        {MONTHS.map((m, i) => {
-          const total = totalMonto(clientes, MONTH_KEYS[i]) + totalMonto(proyectos, MONTH_KEYS[i])
+        {visibleMonths.map((m, i) => {
+          const total = totalMonto(clientes, m.key) + totalMonto(proyectos, m.key)
           const ok    = total >= OBJETIVO_MENSUAL
           let cls     = "month-btn"
-          if (selectedMonth===i) cls += ok ? " month-btn--active-ok" : " month-btn--active-warn"
+          if (selectedMonth === i) cls += ok ? " month-btn--active-ok" : " month-btn--active-warn"
           return (
-            <button key={m} className={cls} onClick={() => handleMonthChange(i)}>
-              {m.slice(0,3)} {ok ? "✓" : ""}
-            </button>
+            <div key={m.key} className="month-pill-wrap">
+              <button className={cls} onClick={() => handleMonthSelect(m.key)}>
+                {m.short_label} {ok ? "✓" : ""}
+              </button>
+              <button
+                type="button"
+                className="month-pill-hide"
+                title={`Ocultar ${m.label}`}
+                onClick={(e) => handleQuickHide(e, m)}
+              >
+                ✕
+              </button>
+            </div>
           )
         })}
+
+        <div className="month-bar__actions">
+          <button
+            type="button"
+            className="month-action-btn"
+            onClick={() => setMonthModal({ open: true, mode: "create" })}
+          >
+            + Mes
+          </button>
+          <button
+            type="button"
+            className="month-action-btn month-action-btn--muted"
+            onClick={() => setMonthModal({ open: true, mode: "manage" })}
+          >
+            ⚙ Meses{hiddenCount > 0 ? ` (${hiddenCount} ocultos)` : ""}
+          </button>
+        </div>
       </div>
 
       {/* ── CONTENT ── */}
       <main className="page-content">
 
-        <div className="kpi-strip">
-          <KPICard label="Facturado"   value={fmt(totalGeneral)}        sub={MONTHS[selectedMonth]}      color="#00d4ff" glowColor="rgba(0,212,255,0.5)" />
-          <KPICard label="Cobrado"     value={fmt(totalCobrado)}        sub={`${pctCobrado}% del total`} color="#00ff88" glowColor="rgba(0,255,136,0.5)" />
-          <KPICard label="Pendiente"   value={fmt(totalPendiente)}      sub="Por cobrar"                 color="#ffdd00" glowColor="rgba(255,221,0,0.5)" />
-          <KPICard label="vs Objetivo" value={fmtSigned(saldoObjetivo)} sub={`${pctObjetivo}% del objetivo`}
-            color={saldoObjetivo>=0?"#00d4ff":"#ff3366"}
-            glowColor={saldoObjetivo>=0?"rgba(0,212,255,0.5)":"rgba(255,51,102,0.5)"} />
-        </div>
-
-        <div className="progress-wrap">
-          <div className="progress-wrap__meta">
-            <span>Progreso hacia objetivo {fmt(OBJETIVO_MENSUAL)}</span>
-            <span className="mono" style={{ color:pctObjetivo>=100?"var(--cyan)":"var(--neon-yellow)", textShadow:pctObjetivo>=100?"0 0 10px var(--cyan-glow)":"0 0 10px var(--neon-yellow-glow)" }}>
-              {pctObjetivo}%
-            </span>
+        {!activeMonth ? (
+          <div className="card" style={{ textAlign: "center", padding: 40 }}>
+            <div style={{ fontFamily: "var(--font-display)", fontSize: 16, marginBottom: 12, color: "var(--text-secondary)" }}>
+              Todos los meses están ocultos
+            </div>
+            <button
+              type="button"
+              className="month-modal__btn-primary"
+              onClick={() => setMonthModal({ open: true, mode: "manage" })}
+            >
+              Mostrar meses
+            </button>
           </div>
-          <div className="progress-track">
-            <div className={`progress-fill ${pctObjetivo>=100?"progress-fill--ok":"progress-fill--warn"}`} style={{ width:`${pctObjetivo}%` }} />
-          </div>
-        </div>
-
-        {activeTab === "planilla" && (
+        ) : (
           <>
-            <ClientTable
-              title="Clientes"
-              clients={clientes}
-              monthKey={mk}
-              selectedMonthIndex={selectedMonth}
-              onAdd={(n, scope, fwdKeys) => addCliente(n, mk, scope, fwdKeys)}
-              onUpdate={updateCliente}
-              onDelete={(id, scope, fwdKeys) => deleteCliente(id, mk, scope, fwdKeys)}
-            />
-            <ClientTable
-              title="Proyectos"
-              clients={proyectos}
-              monthKey={mk}
-              selectedMonthIndex={selectedMonth}
-              onAdd={(n, scope, fwdKeys) => addProyecto(n, mk, scope, fwdKeys)}
-              onUpdate={updateProyecto}
-              onDelete={(id, scope, fwdKeys) => deleteProyecto(id, mk, scope, fwdKeys)}
-            />
-            <div className="summary-box">
-              <div className="summary-grid">
-                {[
-                  { label:"Total Clientes",  value:fmt(totalClientes),      color:"var(--cyan)" },
-                  { label:"Total Proyectos", value:fmt(totalProy),           color:"var(--blue-electric)" },
-                  { label:"Total General",   value:fmt(totalGeneral),        color:"var(--text-primary)" },
-                  { label:"Objetivo",        value:fmt(OBJETIVO_MENSUAL),    color:"var(--text-muted)" },
-                  { label:"Real",            value:fmt(totalGeneral),        color:"var(--text-primary)" },
-                  { label:"Saldo Real",      value:fmtSigned(saldoObjetivo), color:saldoObjetivo>=0?"var(--cyan)":"var(--neon-red)", shadow:saldoObjetivo>=0?"0 0 14px var(--cyan-glow)":"0 0 14px var(--neon-red-glow)" },
-                ].map((item,i) => (
-                  <div key={i} className="summary-item">
-                    <div className="summary-item__label">{item.label}</div>
-                    <div className="summary-item__value" style={{ color:item.color, textShadow:item.shadow||"none" }}>{item.value}</div>
-                  </div>
-                ))}
+            <div className="kpi-strip">
+              <KPICard label="Facturado"   value={fmt(totalGeneral)}        sub={activeMonth.label}          color="#00d4ff" glowColor="rgba(0,212,255,0.5)" />
+              <KPICard label="Cobrado"     value={fmt(totalCobrado)}        sub={`${pctCobrado}% del total`} color="#00ff88" glowColor="rgba(0,255,136,0.5)" />
+              <KPICard label="Pendiente"   value={fmt(totalPendiente)}      sub="Por cobrar"                 color="#ffdd00" glowColor="rgba(255,221,0,0.5)" />
+              <KPICard label="vs Objetivo" value={fmtSigned(saldoObjetivo)} sub={`${pctObjetivo}% del objetivo`}
+                color={saldoObjetivo>=0?"#00d4ff":"#ff3366"}
+                glowColor={saldoObjetivo>=0?"rgba(0,212,255,0.5)":"rgba(255,51,102,0.5)"} />
+            </div>
+
+            <div className="progress-wrap">
+              <div className="progress-wrap__meta">
+                <span>Progreso hacia objetivo {fmt(OBJETIVO_MENSUAL)}</span>
+                <span className="mono" style={{ color:pctObjetivo>=100?"var(--cyan)":"var(--neon-yellow)", textShadow:pctObjetivo>=100?"0 0 10px var(--cyan-glow)":"0 0 10px var(--neon-yellow-glow)" }}>
+                  {pctObjetivo}%
+                </span>
+              </div>
+              <div className="progress-track">
+                <div className={`progress-fill ${pctObjetivo>=100?"progress-fill--ok":"progress-fill--warn"}`} style={{ width:`${pctObjetivo}%` }} />
               </div>
             </div>
+
+            {activeTab === "planilla" && (
+              <>
+                <ClientTable
+                  title="Clientes"
+                  clients={clientes}
+                  months={visibleMonths}
+                  monthKey={mk}
+                  selectedMonthIndex={selectedMonth}
+                  onAdd={(n, scope, fwdKeys) => addCliente(n, mk, scope, fwdKeys)}
+                  onUpdate={updateCliente}
+                  onDelete={(id, scope, fwdKeys) => deleteCliente(id, mk, scope, fwdKeys)}
+                />
+                <ClientTable
+                  title="Proyectos"
+                  clients={proyectos}
+                  months={visibleMonths}
+                  monthKey={mk}
+                  selectedMonthIndex={selectedMonth}
+                  onAdd={(n, scope, fwdKeys) => addProyecto(n, mk, scope, fwdKeys)}
+                  onUpdate={updateProyecto}
+                  onDelete={(id, scope, fwdKeys) => deleteProyecto(id, mk, scope, fwdKeys)}
+                />
+                <div className="summary-box">
+                  <div className="summary-grid">
+                    {[
+                      { label:"Total Clientes",  value:fmt(totalClientes),      color:"var(--cyan)" },
+                      { label:"Total Proyectos", value:fmt(totalProy),           color:"var(--blue-electric)" },
+                      { label:"Total General",   value:fmt(totalGeneral),        color:"var(--text-primary)" },
+                      { label:"Objetivo",        value:fmt(OBJETIVO_MENSUAL),    color:"var(--text-muted)" },
+                      { label:"Real",            value:fmt(totalGeneral),        color:"var(--text-primary)" },
+                      { label:"Saldo Real",      value:fmtSigned(saldoObjetivo), color:saldoObjetivo>=0?"var(--cyan)":"var(--neon-red)", shadow:saldoObjetivo>=0?"0 0 14px var(--cyan-glow)":"0 0 14px var(--neon-red-glow)" },
+                    ].map((item,i) => (
+                      <div key={i} className="summary-item">
+                        <div className="summary-item__label">{item.label}</div>
+                        <div className="summary-item__value" style={{ color:item.color, textShadow:item.shadow||"none" }}>{item.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {activeTab === "indicadores" && (
+              <Indicators
+                clientes={clientes}
+                proyectos={proyectos}
+                months={visibleMonths}
+                selectedMonth={selectedMonth}
+              />
+            )}
+            {activeTab === "calendario"  && <CalendarWidget events={events} onAdd={addEvento} onDelete={deleteEvento} onUpdate={updateEvento} />}
+            {activeTab === "todo"        && <TodoList todos={todos} onAdd={addTodo} onToggle={toggleTodo} onDelete={deleteTodo} onUpdate={updateTodo} />}
           </>
         )}
 
-        {activeTab === "indicadores" && <Indicators clientes={clientes} proyectos={proyectos} selectedMonth={selectedMonth} />}
-        {activeTab === "calendario"  && <CalendarWidget events={events} onAdd={addEvento} onDelete={deleteEvento} onUpdate={updateEvento} />}
-        {activeTab === "todo"        && <TodoList todos={todos} onAdd={addTodo} onToggle={toggleTodo} onDelete={deleteTodo} onUpdate={updateTodo} />}
-
       </main>
+
+      <MonthManagerModal
+        isOpen={monthModal.open}
+        initialMode={monthModal.mode}
+        meses={meses}
+        selectedMonthKey={mk}
+        mesesTableReady={mesesTableReady}
+        onClose={() => setMonthModal(prev => ({ ...prev, open: false }))}
+        onAddMonth={addMonth}
+        onUpdateMonth={updateMonth}
+        onToggleHidden={toggleMonthHidden}
+        onDeleteMonth={deleteMonth}
+        onSelectMonthKey={handleMonthSelect}
+      />
     </div>
   )
 }
